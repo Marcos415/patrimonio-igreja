@@ -262,7 +262,7 @@ def estilizar_dataframe_situacao(df_view: pd.DataFrame):
 
 
 st.sidebar.markdown("### 🏛️ Patrimônio")
-nome_igreja = st.sidebar.text_input("Instituição / Igreja", value="Igreja Local")
+nome_igreja = st.sidebar.text_input("Instituição / Igreja", value="IEQ CRUVIANA")
 responsavel_setor = st.sidebar.text_input("Setor / Responsável", value="Diretoria de Patrimônio")
 
 menu = st.sidebar.radio(
