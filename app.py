@@ -1,5 +1,6 @@
 from io import BytesIO
 from datetime import datetime, date
+import inspect
 import pandas as pd
 import streamlit as st
 
@@ -14,9 +15,11 @@ from database import (
     listar_emprestimos,
     concluir_devolucao,
 )
-import inspect
 from pdf_termo import gerar_pdf_termo
 
+# ==============================================================================
+# 1. CONFIGURAÇÃO INICIAL E BANCO DE DADOS
+# ==============================================================================
 st.set_page_config(
     page_title="Patrimônio Igreja",
     page_icon="🏛️",
@@ -24,11 +27,54 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Garante que as tabelas existem no Neon/PostgreSQL antes de renderizar a UI
 init_db()
 
-def _gerar_pdf_com_setor(nome_igreja_val: str, setor_val: str, cabecalho_val: dict, itens_val: list) -> bytes:
+
+def _obter_dados_igreja_secrets() -> dict:
+    """Lê os dados institucionais de st.secrets['igreja'] com fallback seguro."""
+    try:
+        raw = st.secrets.get("igreja", {})
+        if isinstance(raw, dict):
+            return dict(raw)
+        return {k: raw[k] for k in raw.keys()}
+    except Exception:
+        return {}
+
+
+def _gerar_pdf_com_setor(
+    nome_igreja_val: str,
+    setor_val: str,
+    cabecalho_val: dict,
+    itens_val: list,
+    dados_igreja_val: dict | None = None,
+) -> bytes:
+    """Chama gerar_pdf_termo de forma compatível com assinaturas antigas e novas."""
     sig = inspect.signature(gerar_pdf_termo)
     params = sig.parameters
+    dados_inst = dict(dados_igreja_val or {})
+    if nome_igreja_val and not dados_inst.get("nome"):
+        dados_inst["nome"] = nome_igreja_val
+
+    if "dados_igreja" in params:
+        try:
+            if "responsavel_setor" in params:
+                return gerar_pdf_termo(
+                    nome_igreja_val,
+                    cabecalho_val,
+                    itens_val,
+                    responsavel_setor=setor_val,
+                    dados_igreja=dados_inst,
+                )
+            return gerar_pdf_termo(
+                nome_igreja_val,
+                cabecalho_val,
+                itens_val,
+                dados_igreja=dados_inst,
+            )
+        except TypeError:
+            pass
+
     if "responsavel_setor" in params:
         return gerar_pdf_termo(nome_igreja_val, cabecalho_val, itens_val, responsavel_setor=setor_val)
     if "setor_responsavel" in params:
@@ -41,6 +87,7 @@ def _gerar_pdf_com_setor(nome_igreja_val: str, setor_val: str, cabecalho_val: di
     return gerar_pdf_termo(nome_igreja_val, cabecalho_val, itens_val)
 
 
+# Constantes de domínio do inventário
 CATEGORIAS = [
     "Som e Mídia",
     "Instrumentos Musicais",
@@ -56,6 +103,9 @@ CATEGORIAS = [
 ESTADOS = ["Ótimo", "Bom", "Regular", "Ruim", "Baixado"]
 ORIGENS = ["Compra", "Doação", "Comodato / Terceiros"]
 
+# ==============================================================================
+# 2. ESTILOS VISUAIS (CSS)
+# ==============================================================================
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
@@ -215,7 +265,9 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-
+# ==============================================================================
+# 3. FUNÇÕES AUXILIARES DE INTERFACE
+# ==============================================================================
 def formatar_moeda(valor: float) -> str:
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -261,9 +313,28 @@ def estilizar_dataframe_situacao(df_view: pd.DataFrame):
     return styled
 
 
+# ==============================================================================
+# 4. BARRA LATERAL, IDENTIDADE INSTITUCIONAL E NAVEGAÇÃO
+# ==============================================================================
+igreja_secrets = _obter_dados_igreja_secrets()
+
 st.sidebar.markdown("### 🏛️ Patrimônio")
-nome_igreja = st.sidebar.text_input("Instituição / Igreja", value="IEQ CRUVIANA")
-responsavel_setor = st.sidebar.text_input("Setor / Responsável", value="Diretoria de Patrimônio")
+nome_igreja = st.sidebar.text_input(
+    "Instituição / Igreja",
+    value=str(igreja_secrets.get("nome") or "IEQ CRUVIANA"),
+)
+responsavel_setor = st.sidebar.text_input(
+    "Setor / Responsável",
+    value=str(igreja_secrets.get("setor_responsavel") or "Diretoria de Patrimônio"),
+)
+
+# Consolida os dados institucionais para envio ao gerador de PDF
+dados_igreja_ativos = {
+    "nome": nome_igreja,
+    "cnpj": str(igreja_secrets.get("cnpj") or ""),
+    "pastor_titular": str(igreja_secrets.get("pastor_titular") or ""),
+    "cidade_uf": str(igreja_secrets.get("cidade_uf") or ""),
+}
 
 menu = st.sidebar.radio(
     "Navegação",
@@ -283,17 +354,26 @@ meses_pt = {
 agora = datetime.now()
 referencia_mes = f"{meses_pt.get(agora.month, '')} de {agora.year}"
 
+linha_pastor = (
+    f"<div>Pastor Titular: {dados_igreja_ativos['pastor_titular']}</div>"
+    if dados_igreja_ativos["pastor_titular"]
+    else ""
+)
 st.sidebar.markdown(
     f"""
     <div class="sidebar-footer">
         <div><strong>{nome_igreja}</strong></div>
         <div>{responsavel_setor}</div>
+        {linha_pastor}
         <div>Referência: {referencia_mes}</div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
+# ==============================================================================
+# 5. MÓDULO: PAINEL GERAL (KPIs E RESUMO)
+# ==============================================================================
 if menu == "📊 Painel Geral":
     render_header(
         "📊 Painel Geral do Patrimônio",
@@ -346,6 +426,9 @@ if menu == "📊 Painel Geral":
         st.info("Nenhum bem cadastrado ainda.")
     st.markdown("</div>", unsafe_allow_html=True)
 
+# ==============================================================================
+# 6. MÓDULO: INVENTÁRIO, CADASTRO, BAIXA E EXPORTAÇÃO EXCEL
+# ==============================================================================
 elif menu == "📦 Inventário & Cadastro":
     render_header(
         "📦 Inventário & Cadastro de Bens",
@@ -357,6 +440,7 @@ elif menu == "📦 Inventário & Cadastro":
         "🛠️ Dar Baixa / Editar Item Já Cadastrado",
     ])
 
+    # 6.1 Formulário de novo cadastro
     with aba_cadastro:
         st.markdown('<div class="section-card"><div class="section-title">Cadastrar Novo Bem / Lote</div>', unsafe_allow_html=True)
         with st.form("form_cadastro_bem", clear_on_submit=True):
@@ -419,6 +503,7 @@ elif menu == "📦 Inventário & Cadastro":
                         st.error(msg)
         st.markdown("</div>", unsafe_allow_html=True)
 
+    # 6.2 Edição, baixa e reativação de item existente
     with aba_baixa_edicao:
         st.markdown('<div class="section-card"><div class="section-title">Dar Baixa ou Editar Item Já Cadastrado</div>', unsafe_allow_html=True)
         st.caption("Selecione um item já cadastrado pela numeração PAT para dar baixa ou atualizar os dados.")
@@ -552,6 +637,7 @@ elif menu == "📦 Inventário & Cadastro":
                         st.error(msg)
         st.markdown("</div>", unsafe_allow_html=True)
 
+    # 6.3 Listagem, filtros e exportação Excel
     st.markdown('<div class="section-card"><div class="section-title">Lista de Bens & Filtros</div>', unsafe_allow_html=True)
     bens = listar_bens(apenas_disponiveis=False)
     if bens:
@@ -642,6 +728,9 @@ elif menu == "📦 Inventário & Cadastro":
         st.info("Nenhum item encontrado.")
     st.markdown("</div>", unsafe_allow_html=True)
 
+# ==============================================================================
+# 7. MÓDULO: EMPRÉSTIMOS E GERAÇÃO DE TERMO PDF
+# ==============================================================================
 elif menu == "🤝 Empréstimos (Gerar PDF)":
     render_header(
         "🤝 Novo Empréstimo & Geração de Termo em PDF",
@@ -731,7 +820,13 @@ elif menu == "🤝 Empréstimos (Gerar PDF)":
                     if ok and protocolo:
                         cabecalho["protocolo"] = protocolo
                         cabecalho["status"] = "Em Aberto"
-                        pdf_bytes = _gerar_pdf_com_setor(nome_igreja, responsavel_setor, cabecalho, itens_preparados)
+                        pdf_bytes = _gerar_pdf_com_setor(
+                            nome_igreja,
+                            responsavel_setor,
+                            cabecalho,
+                            itens_preparados,
+                            dados_igreja_ativos,
+                        )
                         st.session_state["ultimo_pdf_bytes"] = pdf_bytes
                         st.session_state["ultimo_pdf_nome"] = f"Termo_{protocolo}.pdf"
                         st.success(f"{msg} O PDF já está pronto abaixo para baixar e assinar.")
@@ -741,54 +836,4 @@ elif menu == "🤝 Empréstimos (Gerar PDF)":
 
     if st.session_state.get("ultimo_pdf_bytes"):
         st.download_button(
-            label=f"📄 Baixar Termo Assinável ({st.session_state['ultimo_pdf_nome']})",
-            data=st.session_state["ultimo_pdf_bytes"],
-            file_name=st.session_state["ultimo_pdf_nome"],
-            mime="application/pdf",
-            use_container_width=True,
-        )
-
-elif menu == "📥 Devoluções & Histórico":
-    render_header(
-        "📥 Devoluções & Histórico de Empréstimos",
-        f"Acompanhamento de termos, conferência de retorno e reemissão de PDF &nbsp;•&nbsp; {nome_igreja}",
-    )
-
-    emprestimos = listar_emprestimos()
-    if not emprestimos:
-        st.info("Nenhum empréstimo registrado até o momento.")
-    else:
-        for emp in emprestimos:
-            status_badge = "🟡 Em Aberto" if emp["status"] == "Em Aberto" else "🟢 Devolvido"
-            titulo_card = f"{emp['protocolo']} | {emp['solicitante_nome']} — {status_badge} (Retorno previsto: {emp['data_prevista_retorno']})"
-            with st.expander(titulo_card, expanded=False):
-                st.write(f"**WhatsApp:** {emp['solicitante_telefone'] or '-'} | **Ministério:** {emp['ministerio'] or '-'} | **Finalidade:** {emp['finalidade'] or '-'}")
-                st.write(f"**Saída:** {emp['data_saida']} | **Devolução Real:** {emp['data_devolucao_real'] or 'Pendente'}")
-
-                if emp["itens"]:
-                    df_itens = pd.DataFrame(emp["itens"])[["codigo_pat", "descricao_bem", "qtd_detalhe", "estado_saida"]]
-                    st.dataframe(df_itens, use_container_width=True, hide_index=True)
-
-                pdf_historico = _gerar_pdf_com_setor(
-                    nome_igreja,
-                    responsavel_setor,
-                    emp,
-                    emp.get("itens", []),
-                )
-                st.download_button(
-                    label=f"📄 Reemitir PDF ({emp['protocolo']})",
-                    data=pdf_historico,
-                    file_name=f"Termo_{emp['protocolo']}.pdf",
-                    mime="application/pdf",
-                    key=f"pdf_hist_{emp['id']}",
-                )
-
-                if emp["status"] == "Em Aberto":
-                    obs_dev = st.text_input("Observação da devolução (opcional)", key=f"obs_dev_{emp['id']}")
-                    if st.button("✔️ Confirmar Devolução de Todos os Itens", key=f"btn_dev_{emp['id']}"):
-                        ok, msg = concluir_devolucao(emp["id"], obs_dev)
-                        if ok:
-                            st.success(msg)
-                            st.rerun()
-                        else:
-                            st.error(msg)
+            label

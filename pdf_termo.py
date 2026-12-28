@@ -15,6 +15,7 @@ def _formatar_cnpj(cnpj: str) -> str:
     return (cnpj or "").strip()
 
 
+<<<<<<< HEAD
 def _fallback_secrets_igreja() -> dict:
     """Tenta ler [igreja] do st.secrets apenas se o app.py não enviou dados_igreja."""
     try:
@@ -51,10 +52,13 @@ def _estimar_spacer_inferior(
     return max(24.0, min(115.0, sobra - 10.0))
 
 
+=======
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
 def gerar_pdf_termo(
     nome_igreja: str,
     emprestimo: dict,
     itens: list,
+<<<<<<< HEAD
     dados_igreja: Optional[dict] = None,
     responsavel_setor: Optional[str] = None,
 ) -> bytes:
@@ -73,6 +77,16 @@ def gerar_pdf_termo(
     pastor_titular = (dados_mesclados.get("pastor_titular") or "").strip()
     cidade_uf = (dados_mesclados.get("cidade_uf") or "").strip()
     setor_texto = (responsavel_setor or "Diretoria de Patrimônio").strip()
+=======
+    dados_igreja: dict | None = None
+) -> bytes:
+    dados_igreja = dados_igreja or {}
+
+    nome_exibicao = (dados_igreja.get("nome") or nome_igreja or "").strip()
+    cnpj_fmt = _formatar_cnpj(dados_igreja.get("cnpj", ""))
+    pastor_titular = (dados_igreja.get("pastor_titular") or "").strip()
+    cidade_uf = (dados_igreja.get("cidade_uf") or "").strip()
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
 
     buffer = BytesIO()
     page_w, page_h = A4
@@ -110,6 +124,7 @@ def gerar_pdf_termo(
         leading=12,
         alignment=TA_CENTER,
         textColor=colors.HexColor("#4A5568"),
+<<<<<<< HEAD
         spaceAfter=3,
     )
     meta_style = ParagraphStyle(
@@ -120,6 +135,19 @@ def gerar_pdf_termo(
         alignment=TA_CENTER,
         textColor=colors.HexColor("#2D3748"),
         spaceAfter=8,
+=======
+        spaceAfter=6
+    )
+
+    meta_style = ParagraphStyle(
+        "MetaInstitucional",
+        parent=styles["Normal"],
+        fontSize=8.8,
+        leading=12,
+        alignment=TA_CENTER,
+        textColor=colors.HexColor("#2D3748"),
+        spaceAfter=12
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
     )
     section_style = ParagraphStyle(
         "SectionTitle",
@@ -144,7 +172,11 @@ def gerar_pdf_termo(
     story.append(
         Paragraph(
             f"<b>{nome_exibicao.upper()}</b> &nbsp;|&nbsp; Protocolo: <b>{emprestimo.get('protocolo', '')}</b>",
+<<<<<<< HEAD
             subtitle_style,
+=======
+            subtitle_style
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
         )
     )
 
@@ -155,10 +187,17 @@ def gerar_pdf_termo(
         partes_meta.append(f"<b>Pastor Titular:</b> {pastor_titular}")
     if cidade_uf:
         partes_meta.append(f"<b>Local:</b> {cidade_uf}")
+<<<<<<< HEAD
     if partes_meta:
         story.append(Paragraph(" &nbsp;|&nbsp; ".join(partes_meta), meta_style))
 
     # 1. Dados do solicitante
+=======
+
+    if partes_meta:
+        story.append(Paragraph(" &nbsp;|&nbsp; ".join(partes_meta), meta_style))
+
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
     story.append(Paragraph("1. DADOS DO SOLICITANTE E PRAZOS", section_style))
     dados_solicitante = [
         ["Solicitante:", emprestimo.get("solicitante_nome", ""), "CPF:", emprestimo.get("solicitante_cpf", "") or "Não informado"],
@@ -214,13 +253,21 @@ def gerar_pdf_termo(
     ref_inst = nome_exibicao or "da igreja"
     if cnpj_fmt:
         ref_inst = f"{ref_inst} (CNPJ {cnpj_fmt})"
+<<<<<<< HEAD
     declaracao = (
         f"Declaro ter recebido os bens acima relacionados nas condições informadas, assumindo total responsabilidade "
         f"pela guarda, transporte, segurança e conservação até a efetiva devolução à {setor_texto} de {ref_inst}. "
+=======
+
+    declaracao = (
+        f"Declaro ter recebido os bens acima relacionados nas condições informadas, assumindo total responsabilidade "
+        f"pela guarda, transporte, segurança e conservação até a efetiva devolução à Diretoria de Patrimônio de {ref_inst}. "
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
         f"Comprometo-me a devolvê-los na data prevista e a comunicar imediatamente qualquer dano, avaria ou extravio "
         f"ocorrido durante o período do empréstimo."
     )
     story.append(Paragraph(declaracao, body_style))
+<<<<<<< HEAD
 
     # Empurra o bloco de assinaturas mais para perto da borda inferior
     espaco_assinaturas = _estimar_spacer_inferior(
@@ -231,6 +278,9 @@ def gerar_pdf_termo(
         tem_pastor=bool(pastor_titular),
     )
     story.append(Spacer(1, espaco_assinaturas))
+=======
+    story.append(Spacer(1, 22))
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
 
     assinaturas = [
         ["_________________________________________", "_________________________________________"],
@@ -246,6 +296,7 @@ def gerar_pdf_termo(
     story.append(t_ass)
 
     if pastor_titular:
+<<<<<<< HEAD
         story.append(Spacer(1, 16))
         t_pastor = Table(
             [
@@ -261,6 +312,25 @@ def gerar_pdf_termo(
             ("TOPPADDING", (0, 1), (-1, 1), 3),
         ]))
         story.append(t_pastor)
+=======
+        story.append(Spacer(1, 18))
+        t_pastor = Table(
+            [
+                ["_________________________________________________"],
+                [f"{pastor_titular} — Pastor Titular"]
+            ],
+            colWidths=[523]
+        )
+        t_pastor.setStyle(TableStyle([
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 1), (-1, 1), 4),
+        ]))
+        story.append(t_pastor)
+
+    story.append(Spacer(1, 18))
+>>>>>>> 434c6f4 (feat: adiciona dados institucionais da igreja e assinatura no PDF)
 
     # 4. Conferência de devolução rente ao rodapé
     story.append(Spacer(1, 12))
