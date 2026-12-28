@@ -15,6 +15,18 @@ def _formatar_cnpj(cnpj: str) -> str:
     return (cnpj or "").strip()
 
 
+def _fallback_secrets_igreja() -> dict:
+    """Tenta ler [igreja] do st.secrets apenas se o app.py não enviou dados_igreja."""
+    try:
+        import streamlit as st
+        raw = st.secrets.get("igreja", {})
+        if isinstance(raw, dict):
+            return dict(raw)
+        return {k: raw[k] for k in raw.keys()}
+    except Exception:
+        return {}
+
+
 def gerar_pdf_termo(
     nome_igreja: str,
     emprestimo: dict,
@@ -22,7 +34,6 @@ def gerar_pdf_termo(
     dados_igreja: Optional[dict] = None,
     responsavel_setor: Optional[str] = None,
 ) -> bytes:
-    # Proteção caso o app.py antigo envie o setor como 4.º argumento posicional
     if isinstance(dados_igreja, str):
         if not responsavel_setor:
             responsavel_setor = dados_igreja
@@ -30,70 +41,81 @@ def gerar_pdf_termo(
     elif not isinstance(dados_igreja, dict):
         dados_igreja = {}
 
-    nome_exibicao = (dados_igreja.get("nome") or nome_igreja or "").strip()
-    cnpj_fmt = _formatar_cnpj(dados_igreja.get("cnpj", ""))
-    pastor_titular = (dados_igreja.get("pastor_titular") or "").strip()
-    cidade_uf = (dados_igreja.get("cidade_uf") or "").strip()
+    # Mescla com st.secrets["igreja"] caso o app.py ainda não passe dados_igreja
+    secrets_igreja = _fallback_secrets_igreja()
+    dados_mesclados = {**secrets_igreja, **dados_igreja}
+
+    nome_exibicao = (dados_mesclados.get("nome") or nome_igreja or "").strip()
+    cnpj_fmt = _formatar_cnpj(dados_mesclados.get("cnpj", ""))
+    pastor_titular = (dados_mesclados.get("pastor_titular") or "").strip()
+    cidade_uf = (dados_mesclados.get("cidade_uf") or "").strip()
     setor_texto = (responsavel_setor or "Diretoria de Patrimônio").strip()
 
     buffer = BytesIO()
+    page_w, page_h = A4
+    margin_x = 32
+    margin_top = 24
+    margin_bottom = 22  # Mais próximo da borda inferior sem cortar impressão
+
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        rightMargin=36,
-        leftMargin=36,
-        topMargin=36,
-        bottomMargin=36,
+        rightMargin=margin_x,
+        leftMargin=margin_x,
+        topMargin=margin_top,
+        bottomMargin=margin_bottom,
     )
 
+    largura_util = page_w - (2 * margin_x)  # ~531 pt em A4
     styles = getSampleStyleSheet()
     story = []
 
     title_style = ParagraphStyle(
         "CustomTitle",
         parent=styles["Heading1"],
-        fontSize=14,
-        leading=18,
+        fontSize=13.5,
+        leading=17,
         alignment=TA_CENTER,
         textColor=colors.HexColor("#1F3864"),
-        spaceAfter=4,
+        spaceAfter=2,
     )
     subtitle_style = ParagraphStyle(
         "CustomSubtitle",
         parent=styles["Normal"],
-        fontSize=10,
-        leading=13,
+        fontSize=9.8,
+        leading=12.5,
         alignment=TA_CENTER,
         textColor=colors.HexColor("#4A5568"),
-        spaceAfter=6,
+        spaceAfter=4,
     )
     meta_style = ParagraphStyle(
         "MetaInstitucional",
         parent=styles["Normal"],
-        fontSize=8.8,
-        leading=12,
+        fontSize=8.5,
+        leading=11.5,
         alignment=TA_CENTER,
         textColor=colors.HexColor("#2D3748"),
-        spaceAfter=12,
+        spaceAfter=10,
     )
     section_style = ParagraphStyle(
         "SectionTitle",
         parent=styles["Heading2"],
-        fontSize=10.5,
-        leading=14,
+        fontSize=10,
+        leading=13,
         textColor=colors.HexColor("#1F3864"),
-        spaceBefore=8,
-        spaceAfter=6,
+        spaceBefore=7,
+        spaceAfter=4,
     )
     body_style = ParagraphStyle(
         "BodyTextCustom",
         parent=styles["Normal"],
-        fontSize=9.5,
-        leading=13,
+        fontSize=9,
+        leading=12.5,
         alignment=TA_LEFT,
         textColor=colors.HexColor("#1A202C"),
     )
 
+    # Cabeçalho institucional
     story.append(Paragraph("TERMO DE EMPRÉSTIMO E RESPONSABILIDADE PATRIMONIAL", title_style))
     story.append(
         Paragraph(
@@ -112,6 +134,7 @@ def gerar_pdf_termo(
     if partes_meta:
         story.append(Paragraph(" &nbsp;|&nbsp; ".join(partes_meta), meta_style))
 
+    # 1. Dados do solicitante
     story.append(Paragraph("1. DADOS DO SOLICITANTE E PRAZOS", section_style))
     dados_solicitante = [
         ["Solicitante:", emprestimo.get("solicitante_nome", ""), "CPF:", emprestimo.get("solicitante_cpf", "") or "Não informado"],
@@ -119,19 +142,20 @@ def gerar_pdf_termo(
         ["Data de Saída:", emprestimo.get("data_saida", ""), "Prev. Devolução:", emprestimo.get("data_prevista_retorno", "")],
         ["Finalidade / Evento:", Paragraph(emprestimo.get("finalidade", "") or "-", body_style), "Status:", emprestimo.get("status", "Em Aberto")],
     ]
-    t_sol = Table(dados_solicitante, colWidths=[105, 165, 95, 158])
+    t_sol = Table(dados_solicitante, colWidths=[106, 166, 94, 165])
     t_sol.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EDF2F7")),
         ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#EDF2F7")),
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
         ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.8),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("PADDING", (0, 0), (-1, -1), 6),
+        ("PADDING", (0, 0), (-1, -1), 5),
     ]))
     story.append(t_sol)
 
+    # 2. Relação de bens
     story.append(Paragraph("2. RELAÇÃO DE BENS E EQUIPAMENTOS RETIRADOS", section_style))
     tabela_itens = [["Código", "Descrição do Bem / Equipamento", "Qtd. / Faixa", "Estado Saída", "Conferido Volta"]]
     for it in itens:
@@ -143,23 +167,24 @@ def gerar_pdf_termo(
             Paragraph("<nobr>[ ] OK &nbsp;[ ] Obs.</nobr>", body_style),
         ])
 
-    t_itens = Table(tabela_itens, colWidths=[68, 225, 76, 66, 88])
+    t_itens = Table(tabela_itens, colWidths=[66, 224, 78, 66, 97])
     t_itens.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F3864")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.4),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("PADDING", (0, 0), (-1, -1), 6),
+        ("PADDING", (0, 0), (-1, -1), 5),
     ]))
     story.append(t_itens)
 
     if emprestimo.get("observacoes"):
-        story.append(Spacer(1, 8))
+        story.append(Spacer(1, 6))
         story.append(Paragraph(f"<b>Observações:</b> {emprestimo['observacoes']}", body_style))
 
+    # 3. Declaração de responsabilidade
     story.append(Paragraph("3. DECLARAÇÃO DE RESPONSABILIDADE", section_style))
     ref_inst = nome_exibicao or "da igreja"
     if cnpj_fmt:
@@ -171,45 +196,48 @@ def gerar_pdf_termo(
         f"ocorrido durante o período do empréstimo."
     )
     story.append(Paragraph(declaracao, body_style))
-    story.append(Spacer(1, 22))
+
+    # Espaço maior antes das assinaturas para empurrá-las mais para perto da borda inferior
+    story.append(Spacer(1, 44))
 
     assinaturas = [
         ["_________________________________________", "_________________________________________"],
         ["Assinatura do Solicitante", f"{setor_texto} (Autorização)"],
     ]
-    t_ass = Table(assinaturas, colWidths=[260, 263])
+    t_ass = Table(assinaturas, colWidths=[largura_util / 2, largura_util / 2])
     t_ass.setStyle(TableStyle([
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.8),
         ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
-        ("TOPPADDING", (0, 1), (-1, 1), 4),
+        ("TOPPADDING", (0, 1), (-1, 1), 3),
     ]))
     story.append(t_ass)
 
     if pastor_titular:
-        story.append(Spacer(1, 18))
+        story.append(Spacer(1, 20))
         t_pastor = Table(
             [
                 ["_________________________________________________"],
                 [f"{pastor_titular} — Pastor Titular"],
             ],
-            colWidths=[523],
+            colWidths=[largura_util],
         )
         t_pastor.setStyle(TableStyle([
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.8),
             ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
-            ("TOPPADDING", (0, 1), (-1, 1), 4),
+            ("TOPPADDING", (0, 1), (-1, 1), 3),
         ]))
         story.append(t_pastor)
 
-    story.append(Spacer(1, 18))
+    # 4. Conferência de devolução rente ao fundo
+    story.append(Spacer(1, 16))
     story.append(Paragraph("4. CONFERÊNCIA DE DEVOLUÇÃO (PREENCHIMENTO EXCLUSIVO DO PATRIMÔNIO)", section_style))
     devolucao = [
         ["Data da Devolução Efetiva:", "____ / ____ / ________", "Visto do Recebedor:", "___________________________"],
         ["Observações na Devolução:", "", "", ""],
     ]
-    t_dev = Table(devolucao, colWidths=[125, 115, 110, 173])
+    t_dev = Table(devolucao, colWidths=[126, 115, 112, 178])
     t_dev.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#EDF2F7")),
         ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#EDF2F7")),
@@ -217,9 +245,9 @@ def gerar_pdf_termo(
         ("SPAN", (1, 1), (3, 1)),
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
         ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.3),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
-        ("PADDING", (0, 0), (-1, -1), 7),
+        ("PADDING", (0, 0), (-1, -1), 6),
     ]))
     story.append(t_dev)
 
