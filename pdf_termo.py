@@ -20,12 +20,21 @@ def gerar_pdf_termo(
     emprestimo: dict,
     itens: list,
     dados_igreja: Optional[dict] = None,
+    responsavel_setor: Optional[str] = None,
 ) -> bytes:
-    dados_igreja = dados_igreja or {}
+    # Proteção caso o app.py antigo envie o setor como 4.º argumento posicional
+    if isinstance(dados_igreja, str):
+        if not responsavel_setor:
+            responsavel_setor = dados_igreja
+        dados_igreja = {}
+    elif not isinstance(dados_igreja, dict):
+        dados_igreja = {}
+
     nome_exibicao = (dados_igreja.get("nome") or nome_igreja or "").strip()
     cnpj_fmt = _formatar_cnpj(dados_igreja.get("cnpj", ""))
     pastor_titular = (dados_igreja.get("pastor_titular") or "").strip()
     cidade_uf = (dados_igreja.get("cidade_uf") or "").strip()
+    setor_texto = (responsavel_setor or "Diretoria de Patrimônio").strip()
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -157,7 +166,7 @@ def gerar_pdf_termo(
         ref_inst = f"{ref_inst} (CNPJ {cnpj_fmt})"
     declaracao = (
         f"Declaro ter recebido os bens acima relacionados nas condições informadas, assumindo total responsabilidade "
-        f"pela guarda, transporte, segurança e conservação até a efetiva devolução à Diretoria de Patrimônio de {ref_inst}. "
+        f"pela guarda, transporte, segurança e conservação até a efetiva devolução à {setor_texto} de {ref_inst}. "
         f"Comprometo-me a devolvê-los na data prevista e a comunicar imediatamente qualquer dano, avaria ou extravio "
         f"ocorrido durante o período do empréstimo."
     )
@@ -166,7 +175,7 @@ def gerar_pdf_termo(
 
     assinaturas = [
         ["_________________________________________", "_________________________________________"],
-        ["Assinatura do Solicitante", "Diretoria de Patrimônio (Autorização)"],
+        ["Assinatura do Solicitante", f"{setor_texto} (Autorização)"],
     ]
     t_ass = Table(assinaturas, colWidths=[260, 263])
     t_ass.setStyle(TableStyle([
