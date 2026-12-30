@@ -639,10 +639,15 @@ elif menu == "📦 Inventário & Cadastro":
                         st.error(msg)
         st.markdown("</div>", unsafe_allow_html=True)
 
-    # 6.2b Importação em lote via Excel / CSV
+    # 6.2b Importação em lote via Excel / CSV com tratamento de erros por linha
     with aba_importacao:
         st.markdown('<div class="section-card"><div class="section-title">Importação em Lote (Excel / CSV)</div>', unsafe_allow_html=True)
         st.caption("Baixe o modelo padronizado, preencha os bens e envie aqui para gravar de uma vez no banco.")
+
+        if "resumo_lote_msg" in st.session_state:
+            st.success(st.session_state.pop("resumo_lote_msg"))
+        if "resumo_lote_erro" in st.session_state:
+            st.error(st.session_state.pop("resumo_lote_erro"))
 
         st.download_button(
             label="📄 Baixar Modelo de Cadastro (.xlsx)",
@@ -680,25 +685,86 @@ elif menu == "📦 Inventário & Cadastro":
                     st.error(f"Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}")
                 else:
                     erros_lote = []
+                    avisos_normalizacao = []
                     registros_validos = []
 
                     for idx, row in df_raw.iterrows():
                         linha_num = idx + 2
                         codigo = str(row.get("codigo_pat", "")).strip().upper()
-                        categoria = str(row.get("categoria", "")).strip() or "Outros"
+                        categoria_raw = str(row.get("categoria", "")).strip()
                         descricao = str(row.get("descricao", "")).strip()
 
                         if not codigo or not descricao:
-                            erros_lote.append(f"Linha {linha_num}: informe codigo_pat e descricao.")
+                            erros_lote.append({
+                                "linha": linha_num,
+                                "codigo_pat": codigo or "(vazio)",
+                                "motivo": "codigo_pat e descricao são obrigatórios.",
+                            })
                             continue
+
+                        categoria = categoria_raw or "Outros"
+                        if categoria_raw and categoria_raw not in CATEGORIAS:
+                            avisos_normalizacao.append(
+                                f"Linha {linha_num} ({codigo}): categoria '{categoria_raw}' fora do padrão (mantida)."
+                            )
 
                         estado_raw = str(row.get("estado", "")).strip() or "Bom"
                         if estado_raw not in ESTADOS:
+                            avisos_normalizacao.append(
+                                f"Linha {linha_num} ({codigo}): estado '{estado_raw}' ajustado para 'Bom'."
+                            )
                             estado_raw = "Bom"
 
                         origem_raw = str(row.get("origem", "")).strip() or "Compra"
                         if origem_raw not in ORIGENS:
+                            avisos_normalizacao.append(
+                                f"Linha {linha_num} ({codigo}): origem '{origem_raw}' ajustada para 'Compra'."
+                            )
                             origem_raw = "Compra"
+
+                        valor_raw = str(row.get("valor_estimado", "0.0")).strip()
+                        valor_limpo = valor_raw.replace("R$", "").replace(" ", "")
+                        if "," in valor_limpo and "." in valor_limpo:
+                            valor_limpo = valor_limpo.replace(".", "").replace(",", ".")
+                        elif "," in valor_limpo:
+                            valor_limpo = valor_limpo.replace(",", ".")
+                        try:
+                            valor_num = float(valor_limpo or 0.0)
+                            if valor_num < 0:
+                                erros_lote.append({
+                                    "linha": linha_num,
+                                    "codigo_pat": codigo,
+                                    "motivo": f"valor_estimado negativo ({valor_raw}).",
+                                })
+                                continue
+                        except ValueError:
+                            erros_lote.append({
+                                "linha": linha_num,
+                                "codigo_pat": codigo,
+                                "motivo": f"valor_estimado inválido ({valor_raw}).",
+                            })
+                            continue
+
+                        data_raw = str(row.get("data_entrada", "")).strip()
+                        data_iso = date.today().strftime("%Y-%m-%d")
+                        if data_raw:
+                            data_parsed = pd.to_datetime(data_raw, errors="coerce", dayfirst=True)
+                            if pd.isna(data_parsed):
+                                erros_lote.append({
+                                    "linha": linha_num,
+                                    "codigo_pat": codigo,
+                                    "motivo": f"data_entrada inválida ({data_raw}).",
+                                })
+                                continue
+                            data_iso = data_parsed.strftime("%Y-%m-%d")
+
+                        if estado_raw == "Baixado" and not str(row.get("motivo_baixa", "")).strip():
+                            erros_lote.append({
+                                "linha": linha_num,
+                                "codigo_pat": codigo,
+                                "motivo": "Item com estado 'Baixado' exige motivo_baixa.",
+                            })
+                            continue
 
                         registros_validos.append({
                             "codigo_pat": codigo,
@@ -709,8 +775,8 @@ elif menu == "📦 Inventário & Cadastro":
                             "localizacao": str(row.get("localizacao", "")).strip(),
                             "estado": estado_raw,
                             "origem": origem_raw,
-                            "data_entrada": str(row.get("data_entrada", "")).strip() or date.today().strftime("%Y-%m-%d"),
-                            "valor_estimado": str(row.get("valor_estimado", "0.0")).strip() or "0.0",
+                            "data_entrada": data_iso,
+                            "valor_estimado": f"{valor_num:.2f}",
                             "responsavel": str(row.get("responsavel", "")).strip(),
                             "observacoes": str(row.get("observacoes", "")).strip(),
                             "doc_nuvem_ref": str(row.get("doc_nuvem_ref", "")).strip(),
@@ -718,28 +784,70 @@ elif menu == "📦 Inventário & Cadastro":
                             "motivo_baixa": str(row.get("motivo_baixa", "")).strip(),
                         })
 
+                    if avisos_normalizacao:
+                        st.warning(
+                            "Ajustes automáticos na pré-validação:\n- "
+                            + "\n- ".join(avisos_normalizacao)
+                        )
+
+                    if erros_lote:
+                        df_erros = pd.DataFrame(erros_lote)
+                        st.error(f"{len(erros_lote)} linha(s) reprovada(s) na pré-validação:")
+                        st.dataframe(df_erros, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            label="⬇️ Baixar relatório de erros (.csv)",
+                            data=df_erros.to_csv(index=False).encode("utf-8-sig"),
+                            file_name=f"erros_importacao_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                            mime="text/csv",
+                            key="dl_erros_lote_csv",
+                        )
+
+                    bloquear_com_erro = st.checkbox(
+                        "Bloquear importação se houver qualquer linha com erro",
+                        value=True,
+                        key="chk_bloquear_erros_lote",
+                    )
+
                     if registros_validos:
                         st.markdown(f"**Pré-validação:** {len(registros_validos)} linha(s) pronta(s) para importar.")
                         st.dataframe(pd.DataFrame(registros_validos), use_container_width=True, hide_index=True)
 
-                    if erros_lote:
-                        st.warning("\n".join(erros_lote))
+                        codigos_vistos = set()
+                        duplicados_no_arquivo = [
+                            r["codigo_pat"]
+                            for r in registros_validos
+                            if r["codigo_pat"] in codigos_vistos or codigos_vistos.add(r["codigo_pat"])
+                        ]
+                        if duplicados_no_arquivo:
+                            st.info(
+                                "Códigos repetidos dentro da própria planilha: "
+                                + ", ".join(sorted(set(duplicados_no_arquivo)))
+                            )
 
+                    pode_importar = bool(registros_validos) and not (bloquear_com_erro and erros_lote)
                     modo_duplicado = "atualizar" if modo_duplicado_label == "Atualizar cadastro existente" else "ignorar"
-                    if registros_validos and st.button(
+                    if pode_importar and st.button(
                         "✅ Confirmar Entrada em Lote no Banco",
                         type="primary",
                         key="btn_confirmar_importacao_lote",
                     ):
-                        ok_imp, msg_imp, _resumo_imp = importar_bens_lote(
+                        ok_imp, msg_imp, resumo_imp = importar_bens_lote(
                             registros_validos,
                             modo_duplicado=modo_duplicado,
                         )
+                        resumo_dict = resumo_imp if isinstance(resumo_imp, dict) else {}
+                        erros_det = resumo_dict.get("erros_detalhes") or resumo_dict.get("erros") or 0
                         if ok_imp:
-                            st.success(msg_imp)
+                            st.session_state["resumo_lote_msg"] = (
+                                f"{msg_imp} | Inseridos: {resumo_dict.get('inseridos', 0)}, "
+                                f"Atualizados: {resumo_dict.get('atualizados', 0)}, "
+                                f"Ignorados: {resumo_dict.get('ignorados', 0)}, "
+                                f"Erros: {erros_det if isinstance(erros_det, int) else len(erros_det)}"
+                            )
                             st.rerun()
                         else:
-                            st.error(msg_imp)
+                            st.session_state["resumo_lote_erro"] = msg_imp
+                            st.rerun()
             except Exception as e_imp:
                 st.error(f"Não foi possível ler a planilha: {e_imp}")
 
