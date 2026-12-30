@@ -1107,7 +1107,7 @@ elif menu == "📥 Devoluções & Histórico":
                 f"{emp['protocolo']} | {emp['solicitante_nome']} — "
                 f"{status_badge} (Retorno previsto: {emp['data_prevista_retorno']})"
             )
-            with st.expander(titulo_exp, expanded=(emp["status"] == "Em Aberto")):
+            with st.expander(titulo_exp, expanded=False):
                 st.markdown(
                     f"**Telefone:** {emp.get('solicitante_telefone') or 'Não informado'} &nbsp;|&nbsp; "
                     f"**Ministério:** {emp.get('ministerio') or 'Não informado'} &nbsp;|&nbsp; "
