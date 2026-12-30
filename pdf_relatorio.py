@@ -44,7 +44,7 @@ def gerar_pdf_relatorio(
     soma_entradas = sum(float(x.get("valor_estimado") or 0.0) for x in entradas)
 
     buffer = BytesIO()
-    page_w, page_h = landscape(A4)
+    page_w, _ = landscape(A4)
     margin_x = 24
     margin_y = 22
 
@@ -81,10 +81,11 @@ def gerar_pdf_relatorio(
     cell_style = ParagraphStyle(
         "RelCell",
         parent=styles["Normal"],
-        fontSize=7.8,
+        fontSize=7.6,
         leading=10,
         alignment=TA_LEFT,
         textColor=colors.HexColor("#0F172A"),
+        wordWrap="CJK",
     )
     cell_right = ParagraphStyle(
         "RelCellRight",
@@ -112,7 +113,6 @@ def gerar_pdf_relatorio(
         partes_meta.append(cidade_uf)
     story.append(Paragraph(" &nbsp;|&nbsp; ".join(partes_meta), meta_style))
 
-    # Faixa de resumo
     resumo_data = [
         ["Entradas de Bens", "Empréstimos (Saídas)", "Devoluções (Retornos)", "Valor Total Entradas"],
         [str(len(entradas)), str(len(saidas)), str(len(devolucoes)), _formatar_moeda(soma_entradas)],
@@ -132,12 +132,11 @@ def gerar_pdf_relatorio(
     story.append(t_res)
     story.append(Spacer(1, 10))
 
-    # Tabela principal: Quem / O quê / Quando
     tabela_mov = [[
         "Data",
         "Tipo",
         "Cód. / Prot.",
-        "Quem (Responsável / Solicitante)",
+        "Quem",
         "Descrição / Itens",
         "Local / Finalidade / Obs.",
         "Valor",
@@ -147,14 +146,14 @@ def gerar_pdf_relatorio(
     for m in movimentacoes:
         valor_num = float(m.get("valor_estimado") or 0.0)
         tabela_mov.append([
-            Paragraph(str(m.get("data") or ""), cell_style),
-            Paragraph(str(m.get("tipo") or ""), cell_style),
-            Paragraph(str(m.get("protocolo_ou_pat") or ""), cell_style),
-            Paragraph(str(m.get("quem") or ""), cell_style),
-            Paragraph(str(m.get("detalhe") or ""), cell_style),
-            Paragraph(str(m.get("origem_ou_destino") or ""), cell_style),
+            Paragraph(str(m.get("data") or "-"), cell_style),
+            Paragraph(str(m.get("tipo") or "-"), cell_style),
+            Paragraph(str(m.get("protocolo_ou_pat") or "-"), cell_style),
+            Paragraph(str(m.get("quem") or "-"), cell_style),
+            Paragraph(str(m.get("detalhe") or "-"), cell_style),
+            Paragraph(str(m.get("origem_ou_destino") or "-"), cell_style),
             Paragraph(_formatar_moeda(valor_num) if valor_num > 0 else "-", cell_right),
-            Paragraph(str(m.get("status") or ""), cell_style),
+            Paragraph(str(m.get("status") or "-"), cell_style),
         ])
 
     if len(tabela_mov) == 1:
@@ -169,21 +168,24 @@ def gerar_pdf_relatorio(
             Paragraph("-", cell_style),
         ])
 
-    col_widths = [66, 94, 88, 168, 178, 122, 66, 12]
-    # Ajusta soma exata para largura_util
-    soma_w = sum(col_widths)
-    col_widths = [w * (largura_util / soma_w) for w in col_widths]
+    # Soma proporcional exata para largura_util (8 colunas com espaço digno para Status)
+    pesos = [68, 96, 86, 165, 175, 118, 68, 64]
+    soma_pesos = sum(pesos)
+    col_widths = [largura_util * (p / soma_pesos) for p in pesos]
 
     t_mov = Table(tabela_mov, colWidths=col_widths, repeatRows=1)
     t_mov.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F3864")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, 0), 8.2),
+        ("FONTSIZE", (0, 0), (-1, 0), 8.0),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E0")),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("PADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
     story.append(t_mov)
 
