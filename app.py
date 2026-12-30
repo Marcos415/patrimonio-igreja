@@ -1045,16 +1045,34 @@ elif menu == "🤝 Empréstimos (Gerar PDF)":
                             itens_preparados,
                             dados_igreja_val=dados_igreja_ativos,
                         )
-                        st.success(msg)
-                        st.download_button(
-                            label=f"📄 Baixar Termo PDF ({protocolo})",
-                            data=pdf_bytes,
-                            file_name=f"Termo_{protocolo}.pdf",
-                            mime="application/pdf",
-                            key=f"dl_novo_{protocolo}",
-                        )
+                        st.session_state["ultimo_emprestimo_pdf"] = {
+                            "protocolo": protocolo,
+                            "msg": msg,
+                            "pdf": pdf_bytes,
+                        }
+                        st.rerun()
                     else:
+                        st.session_state.pop("ultimo_emprestimo_pdf", None)
                         st.error(msg)
+
+    ultimo_pdf = st.session_state.get("ultimo_emprestimo_pdf")
+    if ultimo_pdf:
+        st.success(ultimo_pdf["msg"])
+        c_dl, c_clr = st.columns([3, 1])
+        with c_dl:
+            st.download_button(
+                label=f"📄 Baixar Termo PDF ({ultimo_pdf['protocolo']})",
+                data=ultimo_pdf["pdf"],
+                file_name=f"Termo_{ultimo_pdf['protocolo']}.pdf",
+                mime="application/pdf",
+                type="primary",
+                key=f"dl_novo_{ultimo_pdf['protocolo']}",
+            )
+        with c_clr:
+            if st.button("Limpar comprovante", key="btn_limpar_comprovante_emp"):
+                st.session_state.pop("ultimo_emprestimo_pdf", None)
+                st.rerun()
+
     st.markdown("</div>", unsafe_allow_html=True)
 
 # ==============================================================================
