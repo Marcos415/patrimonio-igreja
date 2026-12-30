@@ -16,6 +16,7 @@ from database import (
     criar_emprestimo,
     listar_emprestimos,
     concluir_devolucao,
+    obter_relatorio_periodo,
 )
 from pdf_termo import gerar_pdf_termo
 
@@ -344,6 +345,7 @@ menu = st.sidebar.radio(
         "📦 Inventário & Cadastro",
         "🤝 Empréstimos (Gerar PDF)",
         "📥 Devoluções & Histórico",
+        "📈 Relatórios",
     ],
 )
 
@@ -1125,9 +1127,83 @@ elif menu == "📥 Devoluções & Histórico":
                             placeholder="Ex.: Tudo conferido e sem avarias",
                         )
                         if st.button("✅ Concluir Devolução", key=f"btn_dev_{emp['id']}"):
-                            ok_dev, msg_dev = concluir_devolucao(emp["id"], obs_dev)
+                            ok_dev, msg_dev = concluir_devolucao(
+                                emp["id"],
+                                obs_dev,
+                                recebedor_devolucao=responsavel_setor,
+                            )
                             if ok_dev:
                                 st.success(msg_dev)
                                 st.rerun()
                             else:
                                 st.error(msg_dev)
+
+# ==============================================================================
+# 9. MÓDULO: RELATÓRIOS MENSAL E ANUAL
+# ==============================================================================
+elif menu == "📈 Relatórios":
+    render_header(
+        "📈 Relatórios Mensal e Anual",
+        f"Histórico consolidado de entradas, empréstimos, devoluções e responsáveis • {nome_igreja}",
+    )
+
+    ano_atual = datetime.now().year
+    c_p1, c_p2, c_p3 = st.columns([1.2, 1.5, 2.3])
+    ano_rel = c_p1.selectbox("Ano", options=list(range(ano_atual, ano_atual - 5, -1)), index=0)
+    tipo_periodo = c_p2.radio("Tipo de relatório", ["Mensal", "Anual"], horizontal=True)
+    mes_rel = None
+    if tipo_periodo == "Mensal":
+        mes_rel = c_p3.selectbox(
+            "Mês",
+            options=list(range(1, 13)),
+            index=datetime.now().month - 1,
+            format_func=lambda m: f"{m:02d} — {meses_pt[m]}",
+        )
+
+    dados_rel = obter_relatorio_periodo(ano_rel, mes_rel)
+    movs = dados_rel["movimentacoes"]
+    entradas_rel = dados_rel["entradas"]
+    saidas_rel = dados_rel["saidas"]
+    devs_rel = dados_rel["devolucoes"]
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        render_kpi("Entradas de Bens", str(len(entradas_rel)), dados_rel["periodo"], "#15803D")
+    with k2:
+        render_kpi("Empréstimos (Saídas)", str(len(saidas_rel)), dados_rel["periodo"], "#B45309")
+    with k3:
+        render_kpi("Devoluções", str(len(devs_rel)), dados_rel["periodo"], "#1F3864")
+    with k4:
+        soma_entradas = sum(x["valor_estimado"] for x in entradas_rel)
+        render_kpi("Valor Entradas", formatar_moeda(soma_entradas), "Itens cadastrados no período", "#C59B27")
+
+    st.markdown('<div class="section-card"><div class="section-title">Linha do Tempo Consolidada (Quem / O quê / Quando)</div>', unsafe_allow_html=True)
+    if movs:
+        df_mov = pd.DataFrame(movs)
+        st.dataframe(df_mov, use_container_width=True, hide_index=True)
+
+        buf_rel = BytesIO()
+        with pd.ExcelWriter(buf_rel, engine="openpyxl") as writer:
+            df_mov.to_excel(writer, index=False, sheet_name="Movimentacoes")
+            if entradas_rel:
+                pd.DataFrame(entradas_rel).to_excel(writer, index=False, sheet_name="Entradas")
+            if saidas_rel:
+                pd.DataFrame(saidas_rel).to_excel(writer, index=False, sheet_name="Emprestimos")
+            if devs_rel:
+                pd.DataFrame(devs_rel).to_excel(writer, index=False, sheet_name="Devolucoes")
+
+        nome_rel = (
+            f"relatorio_patrimonio_{ano_rel}_{mes_rel:02d}.xlsx"
+            if mes_rel
+            else f"relatorio_patrimonio_anual_{ano_rel}.xlsx"
+        )
+        st.download_button(
+            label="📥 Baixar Relatório Completo em Excel (.xlsx)",
+            data=buf_rel.getvalue(),
+            file_name=nome_rel,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="dl_relatorio_periodo_xlsx",
+        )
+    else:
+        st.info(f"Nenhuma movimentação encontrada para {dados_rel['periodo']}.")
+    st.markdown("</div>", unsafe_allow_html=True)
