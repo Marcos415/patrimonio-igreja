@@ -11,6 +11,8 @@ from database import (
     buscar_bem_por_codigo,
     cadastrar_bem,
     atualizar_bem_e_baixa,
+    importar_bens_lote,
+    gerar_modelo_inventario_xlsx,
     criar_emprestimo,
     listar_emprestimos,
     concluir_devolucao,
@@ -328,7 +330,6 @@ responsavel_setor = st.sidebar.text_input(
     value=str(igreja_secrets.get("setor_responsavel") or "Diretoria de Patrimônio"),
 )
 
-# Consolida os dados institucionais para envio ao gerador de PDF
 dados_igreja_ativos = {
     "nome": nome_igreja,
     "cnpj": str(igreja_secrets.get("cnpj") or ""),
@@ -427,7 +428,7 @@ if menu == "📊 Painel Geral":
     st.markdown("</div>", unsafe_allow_html=True)
 
 # ==============================================================================
-# 6. MÓDULO: INVENTÁRIO, CADASTRO, BAIXA E EXPORTAÇÃO EXCEL
+# 6. MÓDULO: INVENTÁRIO, CADASTRO, BAIXA, LOTE E EXPORTAÇÃO EXCEL
 # ==============================================================================
 elif menu == "📦 Inventário & Cadastro":
     render_header(
@@ -435,9 +436,10 @@ elif menu == "📦 Inventário & Cadastro":
         f"Gestão, Tombamento e Controle Patrimonial &nbsp;•&nbsp; {nome_igreja}",
     )
 
-    aba_cadastro, aba_baixa_edicao = st.tabs([
+    aba_cadastro, aba_baixa_edicao, aba_importacao = st.tabs([
         "➕ Cadastrar Novo Bem / Lote",
         "🛠️ Dar Baixa / Editar Item Já Cadastrado",
+        "📥 Importar Lote (Excel/CSV)",
     ])
 
     # 6.1 Formulário de novo cadastro
@@ -637,6 +639,112 @@ elif menu == "📦 Inventário & Cadastro":
                         st.error(msg)
         st.markdown("</div>", unsafe_allow_html=True)
 
+    # 6.2b Importação em lote via Excel / CSV
+    with aba_importacao:
+        st.markdown('<div class="section-card"><div class="section-title">Importação em Lote (Excel / CSV)</div>', unsafe_allow_html=True)
+        st.caption("Baixe o modelo padronizado, preencha os bens e envie aqui para gravar de uma vez no banco.")
+
+        st.download_button(
+            label="📄 Baixar Modelo de Cadastro (.xlsx)",
+            data=gerar_modelo_inventario_xlsx(),
+            file_name=f"modelo_cadastro_patrimonio_{datetime.now().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="download_modelo_inventario_xlsx",
+        )
+
+        arquivo_lote = st.file_uploader(
+            "Enviar planilha preenchida (.xlsx, .xls ou .csv)",
+            type=["xlsx", "xls", "csv"],
+            key="upload_inventario_lote",
+        )
+
+        modo_duplicado_label = st.radio(
+            "Se o código patrimonial (codigo_pat) já existir:",
+            ["Atualizar cadastro existente", "Ignorar duplicados"],
+            horizontal=True,
+            key="modo_duplicado_lote",
+        )
+
+        if arquivo_lote is not None:
+            try:
+                if arquivo_lote.name.lower().endswith(".csv"):
+                    df_raw = pd.read_csv(arquivo_lote, dtype=str).fillna("")
+                else:
+                    df_raw = pd.read_excel(arquivo_lote, sheet_name=0, dtype=str).fillna("")
+
+                df_raw.columns = [str(c).strip().lower() for c in df_raw.columns]
+                obrigatorias = {"codigo_pat", "categoria", "descricao"}
+                faltantes = obrigatorias - set(df_raw.columns)
+
+                if faltantes:
+                    st.error(f"Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}")
+                else:
+                    erros_lote = []
+                    registros_validos = []
+
+                    for idx, row in df_raw.iterrows():
+                        linha_num = idx + 2
+                        codigo = str(row.get("codigo_pat", "")).strip().upper()
+                        categoria = str(row.get("categoria", "")).strip() or "Outros"
+                        descricao = str(row.get("descricao", "")).strip()
+
+                        if not codigo or not descricao:
+                            erros_lote.append(f"Linha {linha_num}: informe codigo_pat e descricao.")
+                            continue
+
+                        estado_raw = str(row.get("estado", "")).strip() or "Bom"
+                        if estado_raw not in ESTADOS:
+                            estado_raw = "Bom"
+
+                        origem_raw = str(row.get("origem", "")).strip() or "Compra"
+                        if origem_raw not in ORIGENS:
+                            origem_raw = "Compra"
+
+                        registros_validos.append({
+                            "codigo_pat": codigo,
+                            "categoria": categoria,
+                            "descricao": descricao,
+                            "marca_modelo": str(row.get("marca_modelo", "")).strip(),
+                            "numero_serie": str(row.get("numero_serie", "")).strip(),
+                            "localizacao": str(row.get("localizacao", "")).strip(),
+                            "estado": estado_raw,
+                            "origem": origem_raw,
+                            "data_entrada": str(row.get("data_entrada", "")).strip() or date.today().strftime("%Y-%m-%d"),
+                            "valor_estimado": str(row.get("valor_estimado", "0.0")).strip() or "0.0",
+                            "responsavel": str(row.get("responsavel", "")).strip(),
+                            "observacoes": str(row.get("observacoes", "")).strip(),
+                            "doc_nuvem_ref": str(row.get("doc_nuvem_ref", "")).strip(),
+                            "data_baixa": str(row.get("data_baixa", "")).strip(),
+                            "motivo_baixa": str(row.get("motivo_baixa", "")).strip(),
+                        })
+
+                    if registros_validos:
+                        st.markdown(f"**Pré-validação:** {len(registros_validos)} linha(s) pronta(s) para importar.")
+                        st.dataframe(pd.DataFrame(registros_validos), use_container_width=True, hide_index=True)
+
+                    if erros_lote:
+                        st.warning("\n".join(erros_lote))
+
+                    modo_duplicado = "atualizar" if modo_duplicado_label == "Atualizar cadastro existente" else "ignorar"
+                    if registros_validos and st.button(
+                        "✅ Confirmar Entrada em Lote no Banco",
+                        type="primary",
+                        key="btn_confirmar_importacao_lote",
+                    ):
+                        ok_imp, msg_imp, _resumo_imp = importar_bens_lote(
+                            registros_validos,
+                            modo_duplicado=modo_duplicado,
+                        )
+                        if ok_imp:
+                            st.success(msg_imp)
+                            st.rerun()
+                        else:
+                            st.error(msg_imp)
+            except Exception as e_imp:
+                st.error(f"Não foi possível ler a planilha: {e_imp}")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
     # 6.3 Listagem, filtros e exportação Excel
     st.markdown('<div class="section-card"><div class="section-title">Lista de Bens & Filtros</div>', unsafe_allow_html=True)
     bens = listar_bens(apenas_disponiveis=False)
@@ -723,6 +831,7 @@ elif menu == "📦 Inventário & Cadastro":
             file_name=nome_arquivo_xlsx,
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             disabled=(qtd_filtrada == 0),
+            key="download_inventario_filtrado_xlsx",
         )
     else:
         st.info("Nenhum item encontrado.")
@@ -818,22 +927,99 @@ elif menu == "🤝 Empréstimos (Gerar PDF)":
                     }
                     ok, msg, protocolo = criar_emprestimo(cabecalho, itens_preparados)
                     if ok and protocolo:
-                        cabecalho["protocolo"] = protocolo
-                        cabecalho["status"] = "Em Aberto"
                         pdf_bytes = _gerar_pdf_com_setor(
                             nome_igreja,
                             responsavel_setor,
-                            cabecalho,
+                            {**cabecalho, "protocolo": protocolo, "status": "Em Aberto"},
                             itens_preparados,
-                            dados_igreja_ativos,
+                            dados_igreja_val=dados_igreja_ativos,
                         )
-                        st.session_state["ultimo_pdf_bytes"] = pdf_bytes
-                        st.session_state["ultimo_pdf_nome"] = f"Termo_{protocolo}.pdf"
-                        st.success(f"{msg} O PDF já está pronto abaixo para baixar e assinar.")
+                        st.success(msg)
+                        st.download_button(
+                            label=f"📄 Baixar Termo PDF ({protocolo})",
+                            data=pdf_bytes,
+                            file_name=f"Termo_{protocolo}.pdf",
+                            mime="application/pdf",
+                            key=f"dl_novo_{protocolo}",
+                        )
                     else:
                         st.error(msg)
     st.markdown("</div>", unsafe_allow_html=True)
 
-    if st.session_state.get("ultimo_pdf_bytes"):
-        st.download_button(
-            label
+# ==============================================================================
+# 8. MÓDULO: DEVOLUÇÕES & HISTÓRICO DE EMPRÉSTIMOS
+# ==============================================================================
+elif menu == "📥 Devoluções & Histórico":
+    render_header(
+        "📥 Devoluções & Histórico de Empréstimos",
+        f"Acompanhamento de termos, conferência de retorno e reemissão de PDF • {nome_igreja}",
+    )
+
+    emprestimos = listar_emprestimos()
+    if not emprestimos:
+        st.info("Nenhum empréstimo registrado até o momento.")
+    else:
+        filtro_status = st.radio(
+            "Filtrar termos:",
+            ["Todos", "Em Aberto", "Devolvido"],
+            horizontal=True,
+            key="filtro_status_emprestimos",
+        )
+
+        filtrados = (
+            emprestimos
+            if filtro_status == "Todos"
+            else [e for e in emprestimos if e["status"] == filtro_status]
+        )
+
+        for emp in filtrados:
+            status_badge = "🟡 Em Aberto" if emp["status"] == "Em Aberto" else "🟢 Devolvido"
+            titulo_exp = (
+                f"{emp['protocolo']} | {emp['solicitante_nome']} — "
+                f"{status_badge} (Retorno previsto: {emp['data_prevista_retorno']})"
+            )
+            with st.expander(titulo_exp, expanded=(emp["status"] == "Em Aberto")):
+                st.markdown(
+                    f"**Telefone:** {emp.get('solicitante_telefone') or 'Não informado'} &nbsp;|&nbsp; "
+                    f"**Ministério:** {emp.get('ministerio') or 'Não informado'} &nbsp;|&nbsp; "
+                    f"**Saída:** {emp['data_saida']}"
+                )
+                st.markdown(f"**Finalidade:** {emp.get('finalidade') or '-'}")
+                if emp.get("observacoes"):
+                    st.markdown(f"**Observações:** {emp['observacoes']}")
+
+                itens_emp = emp.get("itens", [])
+                if itens_emp:
+                    st.dataframe(pd.DataFrame(itens_emp), use_container_width=True, hide_index=True)
+
+                pdf_historico = _gerar_pdf_com_setor(
+                    nome_igreja,
+                    responsavel_setor,
+                    emp,
+                    itens_emp,
+                    dados_igreja_val=dados_igreja_ativos,
+                )
+                c_dl, c_ret = st.columns([1.4, 2.6])
+                with c_dl:
+                    st.download_button(
+                        label="📄 Reemitir PDF",
+                        data=pdf_historico,
+                        file_name=f"Termo_{emp['protocolo']}.pdf",
+                        mime="application/pdf",
+                        key=f"reemitir_{emp['id']}",
+                    )
+
+                if emp["status"] == "Em Aberto":
+                    with c_ret:
+                        obs_dev = st.text_input(
+                            "Observação na devolução",
+                            key=f"obs_dev_{emp['id']}",
+                            placeholder="Ex.: Tudo conferido e sem avarias",
+                        )
+                        if st.button("✅ Concluir Devolução", key=f"btn_dev_{emp['id']}"):
+                            ok_dev, msg_dev = concluir_devolucao(emp["id"], obs_dev)
+                            if ok_dev:
+                                st.success(msg_dev)
+                                st.rerun()
+                            else:
+                                st.error(msg_dev)
