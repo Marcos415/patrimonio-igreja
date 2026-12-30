@@ -1,6 +1,8 @@
 import os
+import re
 import sqlite3
 from datetime import datetime
+from io import BytesIO
 from typing import List, Dict, Any, Optional, Tuple
 
 DB_PATH = "patrimonio_igreja.db"
@@ -422,6 +424,209 @@ def atualizar_bem_e_baixa(
         conn.close()
 
 
+def importar_bens_lote(
+    itens: List[Dict[str, Any]],
+    modo_duplicado: str = "atualizar",
+) -> Tuple[bool, str, Dict[str, int]]:
+    """
+    Importa uma lista de bens no inventário em transação única.
+    modo_duplicado: 'atualizar' ou 'ignorar'
+    """
+    resumo = {"inseridos": 0, "atualizados": 0, "ignorados": 0, "erros": 0}
+    if not itens:
+        return False, "Nenhum item válido encontrado para importar.", resumo
+
+    conn = get_connection()
+    cur = conn.cursor()
+    hoje = datetime.now().strftime("%Y-%m-%d")
+
+    try:
+        for item in itens:
+            codigo = str(item.get("codigo_pat", "")).strip().upper()
+            descricao = str(item.get("descricao", "")).strip()
+            if not codigo or not descricao:
+                resumo["erros"] += 1
+                continue
+
+            categoria = (str(item.get("categoria") or "Geral")).strip()
+            marca_modelo = str(item.get("marca_modelo") or "").strip()
+            numero_serie = str(item.get("numero_serie") or "").strip()
+            localizacao = str(item.get("localizacao") or "").strip()
+            estado = (str(item.get("estado") or "Bom")).strip()
+            origem = (str(item.get("origem") or "Compra")).strip()
+            data_entrada = str(item.get("data_entrada") or hoje).strip()
+            responsavel = str(item.get("responsavel") or "").strip()
+            observacoes = str(item.get("observacoes") or "").strip()
+            doc_nuvem_ref = (str(item.get("doc_nuvem_ref") or "")).strip() or None
+
+            try:
+                valor_estimado = float(str(item.get("valor_estimado", 0.0)).replace(",", "."))
+            except Exception:
+                valor_estimado = 0.0
+
+            if estado == "Baixado":
+                status_disp = "Baixado"
+                data_baixa = item.get("data_baixa") or hoje
+                motivo_baixa = (str(item.get("motivo_baixa") or "Importado como baixado")).strip()
+            else:
+                status_disp = "Disponível"
+                data_baixa = None
+                motivo_baixa = None
+
+            cur.execute(
+                "SELECT id, status_disponibilidade, data_baixa, motivo_baixa FROM bens WHERE UPPER(TRIM(codigo_pat)) = ?",
+                (codigo,),
+            )
+            existente = cur.fetchone()
+
+            if existente:
+                if modo_duplicado == "ignorar":
+                    resumo["ignorados"] += 1
+                    continue
+
+                status_final = (
+                    "Emprestado"
+                    if existente["status_disponibilidade"] == "Emprestado" and estado != "Baixado"
+                    else status_disp
+                )
+                data_baixa_final = data_baixa if estado == "Baixado" else existente["data_baixa"]
+                motivo_baixa_final = motivo_baixa if estado == "Baixado" else existente["motivo_baixa"]
+
+                cur.execute("""
+                    UPDATE bens
+                    SET categoria = ?,
+                        descricao = ?,
+                        marca_modelo = ?,
+                        numero_serie = ?,
+                        localizacao = ?,
+                        estado = ?,
+                        status_disponibilidade = ?,
+                        origem = ?,
+                        data_entrada = COALESCE(NULLIF(?, ''), data_entrada),
+                        valor_estimado = ?,
+                        responsavel = ?,
+                        observacoes = ?,
+                        doc_nuvem_ref = ?,
+                        data_baixa = ?,
+                        motivo_baixa = ?
+                    WHERE id = ?
+                """, (
+                    categoria,
+                    descricao,
+                    marca_modelo,
+                    numero_serie,
+                    localizacao,
+                    estado,
+                    status_final,
+                    origem,
+                    data_entrada,
+                    valor_estimado,
+                    responsavel,
+                    observacoes,
+                    doc_nuvem_ref,
+                    data_baixa_final,
+                    motivo_baixa_final,
+                    existente["id"],
+                ))
+                resumo["atualizados"] += 1
+            else:
+                cur.execute("""
+                    INSERT INTO bens (
+                        codigo_pat, categoria, descricao, marca_modelo, numero_serie,
+                        localizacao, estado, status_disponibilidade, origem, data_entrada,
+                        valor_estimado, responsavel, observacoes, doc_nuvem_ref, data_baixa, motivo_baixa
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    codigo,
+                    categoria,
+                    descricao,
+                    marca_modelo,
+                    numero_serie,
+                    localizacao,
+                    estado,
+                    status_disp,
+                    origem,
+                    data_entrada,
+                    valor_estimado,
+                    responsavel,
+                    observacoes,
+                    doc_nuvem_ref,
+                    data_baixa,
+                    motivo_baixa,
+                ))
+                resumo["inseridos"] += 1
+
+        conn.commit()
+        msg = (
+            f"Importação concluída: {resumo['inseridos']} inserido(s), "
+            f"{resumo['atualizados']} atualizado(s), {resumo['ignorados']} ignorado(s)."
+        )
+        return True, msg, resumo
+    except Exception as e:
+        conn.rollback()
+        return False, f"Erro na importação em lote: {e}", resumo
+    finally:
+        conn.close()
+
+
+def gerar_modelo_inventario_xlsx() -> bytes:
+    """Gera planilha modelo (.xlsx) com abas Inventario e Regras compatíveis com importar_bens_lote."""
+    import pandas as pd
+
+    colunas = [
+        "codigo_pat",
+        "categoria",
+        "descricao",
+        "marca_modelo",
+        "numero_serie",
+        "localizacao",
+        "estado",
+        "origem",
+        "data_entrada",
+        "valor_estimado",
+        "responsavel",
+        "observacoes",
+        "doc_nuvem_ref",
+        "data_baixa",
+        "motivo_baixa",
+    ]
+    exemplos = [
+        {
+            "codigo_pat": "PAT-0010",
+            "categoria": "Som e Mídia",
+            "descricao": "Microfone sem fio UHF duplo",
+            "marca_modelo": "Shure BLX288",
+            "numero_serie": "SN-SH-010",
+            "localizacao": "Sala de Som",
+            "estado": "Ótimo",
+            "origem": "Compra",
+            "data_entrada": "2026-12-30",
+            "valor_estimado": 2600.0,
+            "responsavel": "Ministério de Louvor",
+            "observacoes": "Testado em bancada",
+            "doc_nuvem_ref": "",
+            "data_baixa": "",
+            "motivo_baixa": "",
+        }
+    ]
+    regras = [
+        {"coluna": "codigo_pat", "regra": "Obrigatório e único (ex.: PAT-0010)."},
+        {"coluna": "categoria", "regra": "Obrigatório (ex.: Som e Mídia, Mobiliário, Cozinha)."},
+        {"coluna": "descricao", "regra": "Obrigatório (descrição clara do bem ou lote)."},
+        {"coluna": "estado", "regra": "Ótimo, Bom, Regular ou Baixado."},
+        {"coluna": "origem", "regra": "Compra ou Doação."},
+        {"coluna": "data_entrada", "regra": "Formato AAAA-MM-DD (ex.: 2026-12-30)."},
+        {"coluna": "valor_estimado", "regra": "Número decimal (ex.: 1500.00)."},
+    ]
+
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        pd.DataFrame(exemplos, columns=colunas).to_excel(writer, sheet_name="Inventario", index=False)
+        pd.DataFrame(regras).to_excel(writer, sheet_name="Regras", index=False)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
 def criar_emprestimo(dados_cabecalho: Dict[str, Any], itens: List[Dict[str, Any]]) -> Tuple[bool, str, Optional[str]]:
     if not itens:
         return False, "Selecione pelo menos um equipamento para registrar o empréstimo.", None
@@ -431,10 +636,14 @@ def criar_emprestimo(dados_cabecalho: Dict[str, Any], itens: List[Dict[str, Any]
     cur = conn.cursor()
     try:
         ano = datetime.now().strftime("%Y")
-        cur.execute("SELECT COUNT(*) AS total FROM emprestimos WHERE protocolo LIKE ?", (f"EMP-{ano}-%",))
-        row_cnt = cur.fetchone()
-        seq = (int(row_cnt["total"]) if row_cnt else 0) + 1
-        protocolo = f"EMP-{ano}-{seq:03d}"
+        cur.execute("SELECT protocolo FROM emprestimos WHERE protocolo LIKE ?", (f"EMP-{ano}-%",))
+        rows = cur.fetchall()
+        maior_seq = 0
+        for r in rows:
+            m = re.search(rf"EMP-{ano}-(\d+)$", str(r["protocolo"]).strip())
+            if m:
+                maior_seq = max(maior_seq, int(m.group(1)))
+        protocolo = f"EMP-{ano}-{maior_seq + 1:03d}"
 
         if is_pg:
             cur.execute("""
