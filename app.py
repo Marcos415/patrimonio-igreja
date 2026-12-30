@@ -19,6 +19,7 @@ from database import (
     obter_relatorio_periodo,
 )
 from pdf_termo import gerar_pdf_termo
+from pdf_relatorio import gerar_pdf_relatorio
 
 # ==============================================================================
 # 1. CONFIGURAÇÃO INICIAL E BANCO DE DADOS
@@ -1192,18 +1193,38 @@ elif menu == "📈 Relatórios":
             if devs_rel:
                 pd.DataFrame(devs_rel).to_excel(writer, index=False, sheet_name="Devolucoes")
 
-        nome_rel = (
+        nome_rel_xlsx = (
             f"relatorio_patrimonio_{ano_rel}_{mes_rel:02d}.xlsx"
             if mes_rel
             else f"relatorio_patrimonio_anual_{ano_rel}.xlsx"
         )
-        st.download_button(
-            label="📥 Baixar Relatório Completo em Excel (.xlsx)",
-            data=buf_rel.getvalue(),
-            file_name=nome_rel,
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key="dl_relatorio_periodo_xlsx",
+        nome_rel_pdf = nome_rel_xlsx.replace(".xlsx", ".pdf")
+
+        pdf_rel_bytes = gerar_pdf_relatorio(
+            nome_igreja=nome_igreja,
+            setor_responsavel=responsavel_setor,
+            dados_relatorio=dados_rel,
+            dados_igreja=dados_igreja_ativos,
         )
+
+        c_dl_pdf, c_dl_xlsx = st.columns(2)
+        with c_dl_pdf:
+            st.download_button(
+                label="📄 Baixar Relatório em PDF (.pdf)",
+                data=pdf_rel_bytes,
+                file_name=nome_rel_pdf,
+                mime="application/pdf",
+                type="primary",
+                key="dl_relatorio_periodo_pdf",
+            )
+        with c_dl_xlsx:
+            st.download_button(
+                label="📥 Baixar Planilha Excel (.xlsx)",
+                data=buf_rel.getvalue(),
+                file_name=nome_rel_xlsx,
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="dl_relatorio_periodo_xlsx",
+            )
     else:
         st.info(f"Nenhuma movimentação encontrada para {dados_rel['periodo']}.")
     st.markdown("</div>", unsafe_allow_html=True)
